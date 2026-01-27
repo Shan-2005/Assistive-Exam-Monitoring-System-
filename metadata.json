@@ -1,0 +1,7 @@
+{
+  "name": "AI Assistant Exam Monitor",
+  "description": "A sophisticated classroom monitoring system using MediaPipe Face Mesh and Gemini AI to detect and analyze suspicious student behavior during exams.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
