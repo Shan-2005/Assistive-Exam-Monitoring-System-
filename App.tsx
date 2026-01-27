@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Camera, RotateCcw, Users, Terminal, Loader2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Camera, RotateCcw, Users, Terminal, Loader2, AlertTriangle, ShieldCheck, Wifi, WifiOff, Settings } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MonitorState, Student, Violation } from './types.ts';
@@ -22,18 +22,31 @@ export default function App() {
   const [cameraActive, setCameraActive] = useState(false);
   const [activeDetections, setActiveDetections] = useState<number>(0);
   const [isLoadingModel, setIsLoadingModel] = useState(false);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const requestRef = useRef<number>(0);
   
   const violationStartTimeRef = useRef<Record<string, number>>({});
   const lastViolationTriggeredRef = useRef<Record<string, number>>({});
   const studentPositionsRef = useRef<Record<string, { x: number, y: number }>>({});
 
   useEffect(() => {
+    const handleStatus = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', handleStatus);
+    window.addEventListener('offline', handleStatus);
+    return () => {
+      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('offline', handleStatus);
+    };
+  }, []);
+
+  useEffect(() => {
     async function init() {
+      if (landmarkerRef.current) return;
       setIsLoadingModel(true);
       try {
         const filesetResolver = await FilesetResolver.forVisionTasks(
@@ -49,7 +62,7 @@ export default function App() {
           numFaces: 10
         });
       } catch (err) {
-        console.error("SYS_CRITICAL_FAILURE:", err);
+        console.error("SYS_CORE_INIT_ERROR:", err);
       } finally {
         setIsLoadingModel(false);
       }
@@ -66,13 +79,14 @@ export default function App() {
   const startCamera = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { width: 1280, height: 720 } 
+        video: { width: 1280, height: 720, frameRate: { ideal: 30 } } 
       });
       streamRef.current = stream;
       setCameraActive(true);
       setMonitorState(MonitorState.SETUP);
     } catch (err) {
-      console.error("CAM_SIG_LOST");
+      console.error("CAM_SENSOR_FAILED", err);
+      alert("Camera access denied or failed.");
     }
   };
 
@@ -85,11 +99,14 @@ export default function App() {
     setMonitorState(MonitorState.IDLE);
     setStudents([]);
     setViolations([]);
+    violationStartTimeRef.current = {};
+    lastViolationTriggeredRef.current = {};
+    studentPositionsRef.current = {};
   };
 
   const triggerViolation = useCallback(async (studentId: string, snapshot: string, pose: any) => {
     const now = Date.now();
-    if (now - (lastViolationTriggeredRef.current[studentId] || 0) < 10000) return;
+    if (now - (lastViolationTriggeredRef.current[studentId] || 0) < 8000) return;
     lastViolationTriggeredRef.current[studentId] = now;
 
     const newViolation: Violation = {
@@ -123,11 +140,13 @@ export default function App() {
       const studentId = (index + 1).toString();
       const nose = landmarks[1];
       positions[studentId] = { x: nose.x, y: nose.y };
+      
+      // Draw frame to canvas to get snapshot
       ctx.drawImage(videoRef.current!, 0, 0);
       newStudents.push({
         id: studentId,
-        name: `Student_0${studentId}`,
-        anchorSnapshot: canvas.toDataURL('image/jpeg')
+        name: `Observer ${studentId.padStart(2, '0')}`,
+        anchorSnapshot: canvas.toDataURL('image/jpeg', 0.8)
       });
     });
 
@@ -136,10 +155,9 @@ export default function App() {
     setMonitorState(MonitorState.MONITORING);
   };
 
-  useEffect(() => {
-    let animationFrame: number;
-    const processFrame = () => {
-      if (monitorState !== MonitorState.IDLE && videoRef.current && landmarkerRef.current && videoRef.current.readyState >= 2) {
+  const processFrame = useCallback(() => {
+    if (monitorState !== MonitorState.IDLE && videoRef.current && landmarkerRef.current && videoRef.current.readyState >= 2) {
+      try {
         const results = landmarkerRef.current.detectForVideo(videoRef.current, performance.now());
         setActiveDetections(results.faceLandmarks ? results.faceLandmarks.length : 0);
 
@@ -150,100 +168,115 @@ export default function App() {
             const currentPos = { x: nose.x, y: nose.y };
 
             let minDistance = Infinity;
-            let studentId: string | null = null;
+            let foundStudentId: string | null = null;
 
+            // Euclidean tracking
             Object.entries(studentPositionsRef.current).forEach(([id, pos]) => {
               const dist = getDistance(currentPos, pos);
-              if (dist < minDistance && dist < 0.15) {
+              if (dist < minDistance && dist < 0.2) { // Slightly wider tracking radius
                 minDistance = dist;
-                studentId = id;
+                foundStudentId = id;
               }
             });
 
-            if (studentId && monitorState === MonitorState.MONITORING) {
-              studentPositionsRef.current[studentId] = currentPos;
+            if (foundStudentId && monitorState === MonitorState.MONITORING) {
+              studentPositionsRef.current[foundStudentId] = currentPos;
               const isLookingAway = Math.abs(pose.yaw) > YAW_THRESHOLD || Math.abs(pose.pitch) > PITCH_THRESHOLD;
 
               if (isLookingAway) {
-                if (!violationStartTimeRef.current[studentId]) {
-                  violationStartTimeRef.current[studentId] = Date.now();
+                if (!violationStartTimeRef.current[foundStudentId]) {
+                  violationStartTimeRef.current[foundStudentId] = Date.now();
                 } else {
-                  const duration = Date.now() - violationStartTimeRef.current[studentId];
+                  const duration = Date.now() - violationStartTimeRef.current[foundStudentId];
                   if (duration >= VIOLATION_DURATION) {
                     if (canvasRef.current && videoRef.current) {
                       canvasRef.current.width = videoRef.current.videoWidth;
                       canvasRef.current.height = videoRef.current.videoHeight;
                       canvasRef.current.getContext('2d')?.drawImage(videoRef.current, 0, 0);
-                      triggerViolation(studentId, canvasRef.current.toDataURL('image/jpeg'), pose);
+                      triggerViolation(foundStudentId, canvasRef.current.toDataURL('image/jpeg', 0.7), pose);
                     }
-                    violationStartTimeRef.current[studentId] = 0;
+                    violationStartTimeRef.current[foundStudentId] = 0;
                   }
                 }
               } else {
-                violationStartTimeRef.current[studentId] = 0;
+                violationStartTimeRef.current[foundStudentId] = 0;
               }
             }
           });
         }
+      } catch (e) {
+        console.warn("Detection cycle dropped", e);
       }
-      animationFrame = requestAnimationFrame(processFrame);
-    };
-    animationFrame = requestAnimationFrame(processFrame);
-    return () => cancelAnimationFrame(animationFrame);
+    }
+    requestRef.current = requestAnimationFrame(processFrame);
   }, [monitorState, triggerViolation]);
 
+  useEffect(() => {
+    requestRef.current = requestAnimationFrame(processFrame);
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [processFrame]);
+
   return (
-    <div className="flex flex-col h-screen p-8 gap-8 overflow-hidden select-none">
+    <div className="flex flex-col h-screen p-6 gap-6 overflow-hidden select-none bg-black">
       
-      {/* HEADER SECTION */}
+      {/* HEADER */}
       <header className="flex items-end justify-between shrink-0">
         <div>
-          <h1 className="font-dot text-5xl uppercase tracking-tighter mb-2">Classroom_Monitor</h1>
-          <p className="text-[10px] uppercase tracking-[0.4em] text-white/40 font-mono flex items-center gap-4">
-            <span className="font-dot">Kernel: V2.1.0_Nothing</span>
+          <h1 className="font-dot text-5xl tracking-tighter mb-2 text-white">Monitoring_LIVE</h1>
+          <div className="flex items-center gap-4 font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
+            <span className="flex items-center gap-2">
+               <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
+               <span className="font-dot text-white">System: Secure</span>
+            </span>
             <span className="text-white/20">|</span>
-            <span>Status: {monitorState === MonitorState.MONITORING ? 'Protected' : 'Standby'}</span>
+            <span>OS: Nothing_Pro_v2.5</span>
             <span className="text-white/20">|</span>
-            <span>Nodes: {activeDetections}</span>
-          </p>
+            <span className="font-dot text-white/60">Active_Nodes: {activeDetections}</span>
+          </div>
         </div>
         
         <div className="flex gap-4">
           <button 
             onClick={stopCamera}
-            className="w-12 h-12 nothing-card flex items-center justify-center hover:bg-white hover:text-black transition-all duration-500 group"
+            title="Reset System"
+            className="w-12 h-12 nothing-card flex items-center justify-center hover:bg-white hover:text-black hover:scale-105 active:scale-90 transition-all group"
           >
-            <RotateCcw className="w-5 h-5 group-active:rotate-180 transition-transform duration-500" />
+            <RotateCcw className="w-5 h-5 group-hover:rotate-180 transition-transform duration-700" />
           </button>
         </div>
       </header>
 
-      <main className="flex-1 flex gap-8 overflow-hidden">
+      <main className="flex-1 flex gap-6 overflow-hidden">
         
-        {/* LEFT PANEL: LIVE FEED & GRID */}
-        <div className="flex-[2] flex flex-col gap-8 overflow-hidden">
+        {/* PRIMARY FEED & STUDENT GRID */}
+        <div className="flex-[3] flex flex-col gap-6 overflow-hidden">
           
-          {/* FEED COMPONENT */}
+          {/* CLASS FEED (MAXIMIZED) */}
           <motion.div 
             layout
-            className="relative flex-[1.5] nothing-card overflow-hidden"
+            className="relative flex-[4] nothing-card overflow-hidden shadow-2xl border-white/5 bg-zinc-950"
           >
             {!cameraActive ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10">
                 <motion.div 
-                  animate={{ scale: [1, 1.05, 1], opacity: [0.1, 0.2, 0.1] }}
-                  transition={{ repeat: Infinity, duration: 3 }}
-                  className="mb-10"
+                  animate={{ scale: [1, 1.02, 1], opacity: [0.05, 0.15, 0.05] }}
+                  transition={{ repeat: Infinity, duration: 4 }}
+                  className="mb-10 text-white"
                 >
-                  <Camera size={160} />
+                  <Camera size={140} strokeWidth={0.5} />
                 </motion.div>
                 <button 
                   disabled={isLoadingModel}
                   onClick={startCamera}
-                  className="px-14 py-4 bg-white text-black rounded-full font-bold uppercase tracking-[0.2em] text-xs hover:scale-105 active:scale-95 transition-all disabled:opacity-20 font-dot"
+                  className="px-14 py-4 bg-white text-black rounded-full font-dot text-sm tracking-[0.1em] hover:scale-110 active:scale-95 transition-all shadow-white/10 shadow-xl disabled:opacity-20 mb-6"
                 >
-                  {isLoadingModel ? 'Core Init...' : 'Boot Sensor'}
+                  {isLoadingModel ? 'Core_Booting...' : 'Boot Optical Sensor'}
                 </button>
+                {!isOnline && (
+                  <p className="text-[10px] uppercase tracking-[0.3em] text-white/20 font-dot animate-pulse">
+                    * Isolated Environment: Heuristic AI Enabled
+                  </p>
+                )}
               </div>
             ) : (
               <div className="w-full h-full relative video-container">
@@ -251,25 +284,27 @@ export default function App() {
                 <canvas ref={canvasRef} className="hidden" />
                 <div className="scanline" />
                 
-                {/* HUD */}
+                {/* HUD OVERLAY */}
                 <div className="absolute inset-0 p-8 flex flex-col justify-between pointer-events-none">
                   <div className="flex justify-between items-start">
-                    <div className="nothing-card px-4 py-2 text-[10px] font-mono tracking-widest bg-black/60 border-white/5 flex items-center gap-3">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
-                      <span className="font-dot">Live_Stream_01</span>
+                    <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-3">
+                      <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
+                      Live_Capture_Stream // 720p_Pro
                     </div>
-                    <div className="nothing-card px-4 py-2 text-[10px] font-mono tracking-widest bg-black/60 border-white/5">
-                      MODE: FULL_COLOR_HI_FIDELITY
+                    <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-2">
+                      {!isOnline && <WifiOff size={12} className="text-[#FF0000]" />}
+                      {isOnline ? 'Vision_v4.8_Cognitive' : 'Local_Heuristics_Active'}
                     </div>
                   </div>
 
                   {monitorState === MonitorState.SETUP && (
-                    <div className="flex justify-center pointer-events-auto">
+                    <div className="flex flex-col items-center gap-4 pointer-events-auto">
+                      <p className="text-[11px] font-dot text-white/40 tracking-[0.2em]">Ready to map environment</p>
                       <button 
                         onClick={handleCaptureAnchor}
-                        className="px-12 py-4 bg-white text-black rounded-full font-bold uppercase tracking-[0.2em] text-xs hover:scale-110 active:scale-90 transition-all shadow-[0_0_30px_rgba(255,255,255,0.2)] font-dot"
+                        className="px-14 py-4 bg-white text-black rounded-full font-dot text-sm hover:scale-110 active:scale-90 shadow-[0_0_40px_rgba(255,255,255,0.25)]"
                       >
-                        Capture Matrix Points
+                        Register_Subject_Matrix
                       </button>
                     </div>
                   )}
@@ -278,12 +313,12 @@ export default function App() {
             )}
           </motion.div>
 
-          {/* STUDENT CARDS GRID */}
-          <div className="flex-1 shrink-0 overflow-x-auto custom-scrollbar flex gap-6 pb-2">
+          {/* STUDENT PROFILES GRID */}
+          <div className="flex-1 shrink-0 overflow-x-auto custom-scrollbar flex gap-6 pb-2 px-1">
             <AnimatePresence mode="popLayout">
               {students.length === 0 ? (
-                <div className="w-full h-full flex items-center justify-center text-white/5 uppercase tracking-[0.6em] text-[11px] font-dot">
-                  Ready_To_Analyze
+                <div className="w-full h-full flex items-center justify-center text-white/5 uppercase tracking-[0.5em] text-[10px] font-dot border border-white/5 rounded-[32px]">
+                  Awaiting_optical_data
                 </div>
               ) : (
                 students.map(s => {
@@ -291,44 +326,44 @@ export default function App() {
                   return (
                     <motion.div 
                       layout
-                      key={s.id}
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      className={`w-52 shrink-0 nothing-card p-5 transition-all duration-700 relative group overflow-hidden ${
-                        isViolating ? 'border-[#FF0000] alert-glow' : 'hover:border-white/30'
+                      key={`student-${s.id}`}
+                      initial={{ opacity: 0, scale: 0.85, y: 20 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      className={`w-48 shrink-0 nothing-card p-4 transition-all duration-700 relative group overflow-hidden ${
+                        isViolating ? 'border-[#FF0000] alert-glow' : 'hover:border-white/40'
                       }`}
                     >
-                      <div className={`relative aspect-square rounded-2xl overflow-hidden mb-4 border border-white/5 transition-all duration-500`}>
+                      <div className="relative aspect-square rounded-[20px] overflow-hidden mb-4 border border-white/5 bg-zinc-900">
                         <img 
                           src={s.anchorSnapshot} 
-                          className="w-full h-full object-cover saturate-150 contrast-110" 
+                          className={`w-full h-full object-cover saturate-[1.6] contrast-[1.2] transition-transform duration-700 ${isViolating ? 'scale-110' : 'group-hover:scale-105'}`} 
                           alt={s.name} 
                         />
                         {isViolating && (
                           <div className="absolute inset-0 mischief-overlay flex flex-col justify-end p-3">
-                             <span className="font-dot text-[#FF0000] text-[11px] tracking-tighter text-center uppercase animate-pulse">
-                               Mischief_Detected
+                             <span className="font-dot text-[#FF0000] text-[10px] tracking-tight text-center animate-pulse">
+                               MISCHIEF_DETECTED
                              </span>
                           </div>
                         )}
                         
-                        <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/60 backdrop-blur-md rounded-full border border-white/10">
+                        <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/70 backdrop-blur-lg rounded-full border border-white/10">
                           <div className="flex items-center gap-1.5">
-                            <span className={`w-1.5 h-1.5 rounded-full ${isViolating ? 'bg-[#FF0000] animate-ping' : 'bg-white/40'}`} />
-                            <span className="text-[8px] font-mono uppercase text-white/60 tracking-tighter">
-                              {isViolating ? 'Locked' : 'Nominal'}
+                            <span className={`w-1 h-1 rounded-full ${isViolating ? 'bg-[#FF0000] animate-ping' : 'bg-green-500 animate-pulse'}`} />
+                            <span className="text-[8px] font-mono uppercase text-white tracking-widest">
+                              {isViolating ? 'Flagged' : 'Secure'}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-1.5">
-                        <h3 className="font-name text-lg font-bold tracking-tight text-white leading-none">
+                      <div className="space-y-1">
+                        <h3 className="font-name text-lg tracking-tight text-white group-hover:text-[#FF0000] transition-colors truncate">
                           {s.name}
                         </h3>
-                        <div className="flex justify-between items-center text-[9px] font-mono text-white/30 uppercase tracking-widest">
-                          <span>ID: {s.id.padStart(4, '0')}</span>
-                          {isViolating && <span className="text-[#FF0000] font-bold font-dot">! Flagged</span>}
+                        <div className="flex justify-between items-center text-[9px] font-mono text-white/30 uppercase tracking-[0.1em]">
+                          <span className="font-dot">Node_{s.id.padStart(2, '0')}</span>
+                          {isViolating && <span className="text-[#FF0000] font-bold font-dot">! ALERT</span>}
                         </div>
                       </div>
                     </motion.div>
@@ -339,68 +374,68 @@ export default function App() {
           </div>
         </div>
 
-        {/* RIGHT PANEL: RECENT ALERTS (TERMINAL STYLE) */}
-        <aside className="w-[420px] flex flex-col gap-6 overflow-hidden">
+        {/* SIDEBAR: RECENT ALERTS */}
+        <aside className="w-[380px] flex flex-col gap-6 overflow-hidden">
           
           <div className="flex items-center justify-between">
-            <h2 className="font-dot text-2xl uppercase tracking-tighter flex items-center gap-4">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#FF0000]" /> Recent_Alerts
+            <h2 className="font-dot text-2xl tracking-tighter flex items-center gap-4 text-white">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FF0000]" /> Recent_Flags
             </h2>
-            <div className="text-[10px] font-mono bg-white/5 px-3 py-1 rounded-full text-white/40 uppercase tracking-widest font-dot">
+            <div className="text-[10px] font-dot bg-white/10 px-3 py-1 rounded-full text-white/50 tracking-widest">
               {violations.length} Flags
             </div>
           </div>
 
-          <div className="flex-1 nothing-card overflow-y-auto custom-scrollbar flex flex-col p-6 gap-6">
+          <div className="flex-1 nothing-card overflow-y-auto custom-scrollbar flex flex-col p-6 gap-6 border-white/5 bg-zinc-950/40">
             <AnimatePresence initial={false}>
               {violations.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center gap-6 opacity-10">
-                  <ShieldCheck size={60} />
-                  <span className="text-[10px] uppercase tracking-[0.5em] font-dot">Environment_Clear</span>
+                <div className="h-full flex flex-col items-center justify-center text-center gap-6 opacity-5">
+                  <ShieldCheck size={80} strokeWidth={0.5} color="white" />
+                  <span className="text-[12px] uppercase tracking-[0.5em] font-dot text-white">Environment_Clear</span>
                 </div>
               ) : (
                 violations.map(v => (
                   <motion.div 
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    key={v.id}
-                    className="flex flex-col gap-5 border-b border-white/5 pb-8 last:border-0"
+                    initial={{ opacity: 0, x: 30 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    key={`violation-${v.id}`}
+                    className="flex flex-col gap-4 border-b border-white/5 pb-8 last:border-0"
                   >
-                    <div className="flex gap-5">
-                      <div className="w-24 h-24 rounded-3xl overflow-hidden border border-white/10 bg-black shrink-0 relative">
-                        <img src={v.snapshot} className="w-full h-full object-cover saturate-150 contrast-125" alt="Violation" />
-                        <div className="absolute inset-0 border-[6px] border-[#FF0000]/10" />
+                    <div className="flex gap-4">
+                      <div className="w-20 h-20 rounded-[24px] overflow-hidden border border-white/10 bg-black shrink-0 relative shadow-lg">
+                        <img src={v.snapshot} className="w-full h-full object-cover saturate-[1.8] contrast-[1.3]" alt="Violation" />
+                        <div className="absolute inset-0 border-[4px] border-[#FF0000]/20 pointer-events-none" />
                       </div>
-                      <div className="flex-1 flex flex-col justify-between py-2">
+                      <div className="flex-1 flex flex-col justify-between py-1">
                         <div className="flex justify-between items-start">
-                          <span className="font-name text-lg font-bold text-white tracking-tight leading-none uppercase">Subj_{v.studentId.padStart(3, '0')}</span>
-                          <span className="text-[10px] font-mono text-white/30">{new Date(v.timestamp).toLocaleTimeString([], { hour12: false })}</span>
+                          <span className="font-name text-xl text-white tracking-tighter leading-none uppercase">Subj_{v.studentId.padStart(2, '0')}</span>
+                          <span className="text-[9px] font-mono text-white/30">{new Date(v.timestamp).toLocaleTimeString([], { hour12: false })}</span>
                         </div>
-                        <div className="flex flex-col gap-1 text-[10px] font-mono text-white/50 uppercase tracking-widest">
-                          <div className="flex justify-between"><span>Yaw Axis:</span> <span className="text-white">{v.pose.yaw.toFixed(0)}°</span></div>
-                          <div className="flex justify-between"><span>Pitch Axis:</span> <span className="text-white">{v.pose.pitch.toFixed(0)}°</span></div>
+                        <div className="flex flex-col gap-1 text-[9px] font-mono text-white/50 uppercase tracking-[0.2em]">
+                          <div className="flex justify-between"><span>Yaw (H):</span> <span className="text-white font-dot">{v.pose.yaw.toFixed(0)}°</span></div>
+                          <div className="flex justify-between"><span>Pitch (V):</span> <span className="text-white font-dot">{v.pose.pitch.toFixed(0)}°</span></div>
                         </div>
                       </div>
                     </div>
 
-                    <div className="bg-white/5 rounded-[24px] p-5 border border-white/5">
+                    <div className="bg-white/5 rounded-[20px] p-4 border border-white/10 shadow-inner">
                       {!v.geminiAnalysis ? (
-                        <div className="text-[10px] uppercase tracking-widest text-white/20 flex items-center gap-3">
+                        <div className="text-[9px] uppercase tracking-widest text-white/30 flex items-center gap-3">
                           <Loader2 className="w-4 h-4 animate-spin text-[#FF0000]" /> 
-                          <span className="font-dot">Ai_Cognition_Active...</span>
+                          <span className="font-dot">Cognitive_Processing...</span>
                         </div>
                       ) : (
-                        <div className="space-y-4">
+                        <div className="space-y-3">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                               <AlertTriangle size={14} className={v.geminiAnalysis.suspicionLevel === 'High' ? 'text-[#FF0000]' : 'text-white/40'} />
-                               <span className="text-[10px] font-bold uppercase tracking-widest font-dot">
-                                 Level: {v.geminiAnalysis.suspicionLevel}
+                               <AlertTriangle size={14} className={v.geminiAnalysis.suspicionLevel === 'High' ? 'text-[#FF0000]' : 'text-white/50'} />
+                               <span className="text-[10px] font-dot text-white tracking-widest">
+                                 Risk: {v.geminiAnalysis.suspicionLevel}
                                </span>
                             </div>
-                            <span className="text-[8px] font-mono text-white/20">EVENT_ID: {v.id}</span>
+                            <span className="text-[9px] font-mono text-white/20">LOG_{v.id}</span>
                           </div>
-                          <p className="text-[11px] text-white/60 leading-relaxed font-mono italic border-l-2 border-[#FF0000]/30 pl-4">
+                          <p className="text-[11px] text-white/60 leading-relaxed font-mono italic border-l-2 border-[#FF0000]/40 pl-4 py-1">
                             "{v.geminiAnalysis.reasoning}"
                           </p>
                         </div>
@@ -414,18 +449,21 @@ export default function App() {
         </aside>
       </main>
 
-      {/* FOOTER */}
+      {/* SYSTEM FOOTER */}
       <footer className="shrink-0 flex justify-between items-center text-[10px] font-mono text-white/20 uppercase tracking-[0.4em]">
         <div className="flex gap-12">
           <span className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-            <span className="font-dot">Sensor_Active</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-green-500' : 'bg-orange-500'} shadow-[0_0_10px_rgba(255,255,255,0.1)]`} />
+            <span className="font-dot text-white/40">{isOnline ? 'Core_Link_Online' : 'Core_Isolated'}</span>
           </span>
-          <span>Buffer: Secure</span>
+          <span className="flex items-center gap-2">
+            {isOnline ? <Wifi size={12} className="text-green-500/50" /> : <WifiOff size={12} className="text-orange-500/50" />}
+            {isOnline ? 'Sync_Active' : 'Local_Buffer'}
+          </span>
         </div>
         <div className="flex gap-12 items-center">
-          <span className="text-[#FF0000] font-bold tracking-widest animate-pulse font-dot">Active Monitor Engine</span>
-          <span className="text-white/10">© 2025 Nothing (R)</span>
+          <span className="text-[#FF0000] font-dot tracking-widest animate-pulse text-[12px]">Cognitive_Monitor_Active</span>
+          <span className="text-white/10 font-mono tracking-tighter">Nothing Technology Limited // 2025</span>
         </div>
       </footer>
     </div>

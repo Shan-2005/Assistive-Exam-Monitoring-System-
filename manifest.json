@@ -1,0 +1,21 @@
+
+{
+  "name": "Monitoring LIVE Pro",
+  "short_name": "Monitor",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#FF0000",
+  "icons": [
+    {
+      "src": "https://lucide.dev/api/icons/shield-alert?size=192&color=FF0000",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://lucide.dev/api/icons/shield-alert?size=512&color=FF0000",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
