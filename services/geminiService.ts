@@ -1,105 +1,98 @@
 
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
 
-// Initialize client lazily to prevent app crash if key is missing
-let ai: GoogleGenAI | null = null;
+let genAI: GoogleGenerativeAI | null = null;
 
 const getGenAI = () => {
-  if (!ai && process.env.API_KEY) {
+  if (!genAI && process.env.GEMINI_API_KEY) {
     try {
-      ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+      genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     } catch (e) {
-      console.error("Failed to initialize GoogleGenAI", e);
+      console.error("Failed to initialize GoogleGenerativeAI", e);
     }
   }
-  return ai;
+  return genAI;
 };
 
 export const analyzeViolation = async (imageBuffer: string, pose: any) => {
   // Local Heuristic Fallback for Offline Mode
-  if (!navigator.onLine) {
-    const isSevereYaw = Math.abs(pose.yaw) > 40;
-    const isSeverePitch = Math.abs(pose.pitch) > 50;
-
-    let level: 'High' | 'Medium' | 'Low' = 'Low';
-    let reasoning = "Heuristic monitoring: Subject maintains normal focus.";
-
-    if (isSevereYaw || isSeverePitch) {
-      level = 'High';
-      reasoning = `Isolated Heuristic: Critical deviation (${pose.yaw}°, ${pose.pitch}°). Subject visual field is outside permitted workspace. Highly suspicious.`;
-    } else if (Math.abs(pose.yaw) > 25 || Math.abs(pose.pitch) > 35) {
-      level = 'Medium';
-      reasoning = "Isolated Heuristic: Moderate focus deviation. Subject is frequently scanning environment beyond task area.";
-    }
-
-    // Artificial delay to simulate processing
-    await new Promise(r => setTimeout(r, 1500));
-    return { suspicionLevel: level, reasoning };
+  const isOnline = navigator.onLine;
+  if (!isOnline) {
+    return runHeuristicAnalysis(pose, "Offline Mode");
   }
 
-  const genAI = getGenAI();
+  const aiClient = getGenAI();
 
-  if (!genAI) {
+  if (!aiClient) {
     console.warn("Gemini API Key missing or client init failed. Falling back to heuristics.");
-    // Fallback to heuristic logic if AI is unavailable
-    const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
-    return {
-      suspicionLevel: isSevere ? 'High' : 'Medium',
-      reasoning: 'AI subsystem offline (Missing API Key). Heuristic analysis detects posture anomaly.'
-    };
+    return runHeuristicAnalysis(pose, "Missing API Key");
   }
 
   try {
-    const response = await genAI.models.generateContent({
+    const model = aiClient.getGenerativeModel({
       model: "gemini-1.5-flash",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'image/jpeg',
-              data: imageBuffer.split(',')[1],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: SchemaType.OBJECT,
+          properties: {
+            suspicionLevel: {
+              type: SchemaType.STRING,
+              description: 'Strictly use: High, Medium, or Low',
+            },
+            reasoning: {
+              type: SchemaType.STRING,
+              description: 'Detailed but concise observation of the event.',
             },
           },
-          {
-            text: `System alert for suspected exam misconduct.
+          required: ["suspicionLevel", "reasoning"],
+        }
+      }
+    });
+
+    const prompt = `System alert for suspected exam misconduct.
             Subject Pose Data: Horizontal Turn (Yaw): ${pose.yaw}°, Vertical Turn (Pitch): ${pose.pitch}°.
             Flag duration exceeded 3 seconds.
             Task: Assess the visual evidence for:
             1. Use of external devices (phones/notes).
             2. Collaboration with others.
             3. Repeated distracted behavior.
-            Output your assessment clearly.`
-          },
-        ],
-      },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            suspicionLevel: {
-              type: Type.STRING,
-              description: 'Strictly use: High, Medium, or Low',
-            },
-            reasoning: {
-              type: Type.STRING,
-              description: 'Detailed but concise observation of the event.',
-            },
-          },
-          required: ["suspicionLevel", "reasoning"],
-        },
-      },
-    });
+            Output your assessment clearly.`;
 
-    const text = response.text.trim();
+    const base64Data = imageBuffer.split(',')[1];
+
+    const result = await model.generateContent([
+      prompt,
+      {
+        inlineData: {
+          data: base64Data,
+          mimeType: "image/jpeg"
+        }
+      }
+    ]);
+
+    const response = await result.response;
+    const text = response.text();
     return JSON.parse(text);
+
   } catch (error) {
     console.error("Gemini Cognition Failure:", error);
-    // Silent fallback to heuristic if AI fails mid-request
-    const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
-    return {
-      suspicionLevel: isSevere ? 'High' : 'Medium',
-      reasoning: 'Cognitive uplink unstable. Fallback assessment based on raw telemetry: Significant posture anomaly detected.'
-    };
+    return runHeuristicAnalysis(pose, "AI Error / Uplink Unstable");
   }
 };
+
+function runHeuristicAnalysis(pose: any, reasonPrefix: string) {
+  const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
+
+  let reasoning = `${reasonPrefix}. Fallback assessment based on raw telemetry: `;
+  if (isSevere) {
+    reasoning += "Significant posture anomaly detected.";
+  } else {
+    reasoning += "Minor posture deviation detected.";
+  }
+
+  return {
+    suspicionLevel: isSevere ? 'High' : 'Medium',
+    reasoning: reasoning
+  };
+}
