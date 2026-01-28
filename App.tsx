@@ -29,7 +29,11 @@ export default function App() {
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const requestRef = useRef<number>(0);
+<<<<<<< HEAD
 
+=======
+  
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
   const violationStartTimeRef = useRef<Record<string, number>>({});
   const lastViolationTriggeredRef = useRef<Record<string, number>>({});
   const studentPositionsRef = useRef<Record<string, { x: number, y: number }>>({});
@@ -78,12 +82,18 @@ export default function App() {
 
   const startCamera = async () => {
     try {
+<<<<<<< HEAD
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: 1280, height: 720, frameRate: { ideal: 30 } }
+=======
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { width: 1280, height: 720, frameRate: { ideal: 30 } } 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
       });
       streamRef.current = stream;
       setCameraActive(true);
       setMonitorState(MonitorState.SETUP);
+<<<<<<< HEAD
     } catch (err: any) {
       console.error("CAM_SENSOR_FAILED", err);
       let errorMessage = "Camera access denied or failed.";
@@ -104,6 +114,11 @@ export default function App() {
         errorMessage = `Camera error: ${err.message}`;
       }
       alert(errorMessage);
+=======
+    } catch (err) {
+      console.error("CAM_SENSOR_FAILED", err);
+      alert("Camera access denied or failed.");
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
     }
   };
 
@@ -157,7 +172,11 @@ export default function App() {
       const studentId = (index + 1).toString();
       const nose = landmarks[1];
       positions[studentId] = { x: nose.x, y: nose.y };
+<<<<<<< HEAD
 
+=======
+      
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
       // Draw frame to canvas to get snapshot
       ctx.drawImage(videoRef.current!, 0, 0);
       newStudents.push({
@@ -235,15 +254,24 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen p-6 gap-6 overflow-hidden select-none bg-black">
+<<<<<<< HEAD
 
+=======
+      
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
       {/* HEADER */}
       <header className="flex items-end justify-between shrink-0">
         <div>
           <h1 className="font-dot text-5xl tracking-tighter mb-2 text-white">Monitoring_LIVE</h1>
           <div className="flex items-center gap-4 font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
             <span className="flex items-center gap-2">
+<<<<<<< HEAD
               <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
               <span className="font-dot text-white">System: Secure</span>
+=======
+               <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
+               <span className="font-dot text-white">System: Secure</span>
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
             </span>
             <span className="text-white/20">|</span>
             <span>OS: Nothing_Pro_v2.5</span>
@@ -251,9 +279,15 @@ export default function App() {
             <span className="font-dot text-white/60">Active_Nodes: {activeDetections}</span>
           </div>
         </div>
+<<<<<<< HEAD
 
         <div className="flex gap-4">
           <button
+=======
+        
+        <div className="flex gap-4">
+          <button 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
             onClick={stopCamera}
             title="Reset System"
             className="w-12 h-12 nothing-card flex items-center justify-center hover:bg-white hover:text-black hover:scale-105 active:scale-90 transition-all group"
@@ -264,25 +298,42 @@ export default function App() {
       </header>
 
       <main className="flex-1 flex gap-6 overflow-hidden">
+<<<<<<< HEAD
 
         {/* PRIMARY FEED & STUDENT GRID */}
         <div className="flex-[3] flex flex-col gap-6 overflow-hidden">
 
           {/* CLASS FEED (MAXIMIZED) */}
           <motion.div
+=======
+        
+        {/* PRIMARY FEED & STUDENT GRID */}
+        <div className="flex-[3] flex flex-col gap-6 overflow-hidden">
+          
+          {/* CLASS FEED (MAXIMIZED) */}
+          <motion.div 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
             layout
             className="relative flex-[4] nothing-card overflow-hidden shadow-2xl border-white/5 bg-zinc-950"
           >
             {!cameraActive ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10">
+<<<<<<< HEAD
                 <motion.div
+=======
+                <motion.div 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                   animate={{ scale: [1, 1.02, 1], opacity: [0.05, 0.15, 0.05] }}
                   transition={{ repeat: Infinity, duration: 4 }}
                   className="mb-10 text-white"
                 >
                   <Camera size={140} strokeWidth={0.5} />
                 </motion.div>
+<<<<<<< HEAD
                 <button
+=======
+                <button 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                   disabled={isLoadingModel}
                   onClick={startCamera}
                   className="px-14 py-4 bg-white text-black rounded-full font-dot text-sm tracking-[0.1em] hover:scale-110 active:scale-95 transition-all shadow-white/10 shadow-xl disabled:opacity-20 mb-6"
@@ -300,7 +351,11 @@ export default function App() {
                 <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
                 <canvas ref={canvasRef} className="hidden" />
                 <div className="scanline" />
+<<<<<<< HEAD
 
+=======
+                
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                 {/* HUD OVERLAY */}
                 <div className="absolute inset-0 p-8 flex flex-col justify-between pointer-events-none">
                   <div className="flex justify-between items-start">
@@ -317,7 +372,11 @@ export default function App() {
                   {monitorState === MonitorState.SETUP && (
                     <div className="flex flex-col items-center gap-4 pointer-events-auto">
                       <p className="text-[11px] font-dot text-white/40 tracking-[0.2em]">Ready to map environment</p>
+<<<<<<< HEAD
                       <button
+=======
+                      <button 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                         onClick={handleCaptureAnchor}
                         className="px-14 py-4 bg-white text-black rounded-full font-dot text-sm hover:scale-110 active:scale-90 shadow-[0_0_40px_rgba(255,255,255,0.25)]"
                       >
@@ -341,11 +400,16 @@ export default function App() {
                 students.map(s => {
                   const isViolating = !!violationStartTimeRef.current[s.id];
                   return (
+<<<<<<< HEAD
                     <motion.div
+=======
+                    <motion.div 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                       layout
                       key={`student-${s.id}`}
                       initial={{ opacity: 0, scale: 0.85, y: 20 }}
                       animate={{ opacity: 1, scale: 1, y: 0 }}
+<<<<<<< HEAD
                       className={`w-48 shrink-0 nothing-card p-4 transition-all duration-700 relative group overflow-hidden ${isViolating ? 'border-[#FF0000] alert-glow' : 'hover:border-white/40'
                         }`}
                     >
@@ -363,6 +427,26 @@ export default function App() {
                           </div>
                         )}
 
+=======
+                      className={`w-48 shrink-0 nothing-card p-4 transition-all duration-700 relative group overflow-hidden ${
+                        isViolating ? 'border-[#FF0000] alert-glow' : 'hover:border-white/40'
+                      }`}
+                    >
+                      <div className="relative aspect-square rounded-[20px] overflow-hidden mb-4 border border-white/5 bg-zinc-900">
+                        <img 
+                          src={s.anchorSnapshot} 
+                          className={`w-full h-full object-cover saturate-[1.6] contrast-[1.2] transition-transform duration-700 ${isViolating ? 'scale-110' : 'group-hover:scale-105'}`} 
+                          alt={s.name} 
+                        />
+                        {isViolating && (
+                          <div className="absolute inset-0 mischief-overlay flex flex-col justify-end p-3">
+                             <span className="font-dot text-[#FF0000] text-[10px] tracking-tight text-center animate-pulse">
+                               MISCHIEF_DETECTED
+                             </span>
+                          </div>
+                        )}
+                        
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                         <div className="absolute top-2 left-2 px-2 py-0.5 bg-black/70 backdrop-blur-lg rounded-full border border-white/10">
                           <div className="flex items-center gap-1.5">
                             <span className={`w-1 h-1 rounded-full ${isViolating ? 'bg-[#FF0000] animate-ping' : 'bg-green-500 animate-pulse'}`} />
@@ -392,7 +476,11 @@ export default function App() {
 
         {/* SIDEBAR: RECENT ALERTS */}
         <aside className="w-[380px] flex flex-col gap-6 overflow-hidden">
+<<<<<<< HEAD
 
+=======
+          
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
           <div className="flex items-center justify-between">
             <h2 className="font-dot text-2xl tracking-tighter flex items-center gap-4 text-white">
               <span className="w-2.5 h-2.5 rounded-full bg-[#FF0000]" /> Recent_Flags
@@ -411,7 +499,11 @@ export default function App() {
                 </div>
               ) : (
                 violations.map(v => (
+<<<<<<< HEAD
                   <motion.div
+=======
+                  <motion.div 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                     initial={{ opacity: 0, x: 30 }}
                     animate={{ opacity: 1, x: 0 }}
                     key={`violation-${v.id}`}
@@ -437,17 +529,28 @@ export default function App() {
                     <div className="bg-white/5 rounded-[20px] p-4 border border-white/10 shadow-inner">
                       {!v.geminiAnalysis ? (
                         <div className="text-[9px] uppercase tracking-widest text-white/30 flex items-center gap-3">
+<<<<<<< HEAD
                           <Loader2 className="w-4 h-4 animate-spin text-[#FF0000]" />
+=======
+                          <Loader2 className="w-4 h-4 animate-spin text-[#FF0000]" /> 
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                           <span className="font-dot">Cognitive_Processing...</span>
                         </div>
                       ) : (
                         <div className="space-y-3">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
+<<<<<<< HEAD
                               <AlertTriangle size={14} className={v.geminiAnalysis.suspicionLevel === 'High' ? 'text-[#FF0000]' : 'text-white/50'} />
                               <span className="text-[10px] font-dot text-white tracking-widest">
                                 Risk: {v.geminiAnalysis.suspicionLevel}
                               </span>
+=======
+                               <AlertTriangle size={14} className={v.geminiAnalysis.suspicionLevel === 'High' ? 'text-[#FF0000]' : 'text-white/50'} />
+                               <span className="text-[10px] font-dot text-white tracking-widest">
+                                 Risk: {v.geminiAnalysis.suspicionLevel}
+                               </span>
+>>>>>>> edf621ae6e0e1c09f726657900174661b4a52351
                             </div>
                             <span className="text-[9px] font-mono text-white/20">LOG_{v.id}</span>
                           </div>
