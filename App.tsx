@@ -59,7 +59,7 @@ export default function App() {
           },
           outputFaceBlendshapes: true,
           runningMode: "VIDEO",
-          numFaces: 10
+          numFaces: 30
         });
       } catch (err) {
         console.error("SYS_CORE_INIT_ERROR:", err);
