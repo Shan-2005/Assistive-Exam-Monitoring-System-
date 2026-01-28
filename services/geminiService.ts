@@ -30,7 +30,7 @@ export const analyzeViolation = async (imageBuffer: string, pose: any) => {
 
   try {
     const model = aiClient.getGenerativeModel({
-      model: "gemini-1.5-flash",
+      model: "gemini-2.5-flash",
       generationConfig: {
         responseMimeType: "application/json",
         responseSchema: {
