@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MonitorState, Student, Violation } from './types.ts';
 import { calculatePose } from './utils/poseEstimation.ts';
-import { analyzeViolation } from './services/geminiService.ts';
+import { analyzeViolation } from './services/groqService.ts';
 
 const YAW_THRESHOLD = 30;
 const PITCH_THRESHOLD = 45;
