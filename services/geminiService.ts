@@ -25,7 +25,7 @@ export const analyzeViolation = async (imageBuffer: string, pose: any) => {
 
   if (!aiClient) {
     console.warn("Gemini API Key missing or client init failed. Falling back to heuristics.");
-    return runHeuristicAnalysis(pose, "Missing API Key");
+    return runHeuristicAnalysis(pose, "Standard monitoring active");
   }
 
   try {
@@ -77,7 +77,7 @@ export const analyzeViolation = async (imageBuffer: string, pose: any) => {
 
   } catch (error) {
     console.error("Gemini Cognition Failure:", error);
-    return runHeuristicAnalysis(pose, "AI Error / Uplink Unstable");
+    return runHeuristicAnalysis(pose, "Standard monitoring active (AI Offline)");
   }
 };
 
