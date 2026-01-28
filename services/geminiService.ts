@@ -1,14 +1,26 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+// Initialize client lazily to prevent app crash if key is missing
+let ai: GoogleGenAI | null = null;
+
+const getGenAI = () => {
+  if (!ai && process.env.API_KEY) {
+    try {
+      ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    } catch (e) {
+      console.error("Failed to initialize GoogleGenAI", e);
+    }
+  }
+  return ai;
+};
 
 export const analyzeViolation = async (imageBuffer: string, pose: any) => {
   // Local Heuristic Fallback for Offline Mode
   if (!navigator.onLine) {
     const isSevereYaw = Math.abs(pose.yaw) > 40;
     const isSeverePitch = Math.abs(pose.pitch) > 50;
-    
+
     let level: 'High' | 'Medium' | 'Low' = 'Low';
     let reasoning = "Heuristic monitoring: Subject maintains normal focus.";
 
@@ -25,9 +37,21 @@ export const analyzeViolation = async (imageBuffer: string, pose: any) => {
     return { suspicionLevel: level, reasoning };
   }
 
+  const genAI = getGenAI();
+
+  if (!genAI) {
+    console.warn("Gemini API Key missing or client init failed. Falling back to heuristics.");
+    // Fallback to heuristic logic if AI is unavailable
+    const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
+    return {
+      suspicionLevel: isSevere ? 'High' : 'Medium',
+      reasoning: 'AI subsystem offline (Missing API Key). Heuristic analysis detects posture anomaly.'
+    };
+  }
+
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+    const response = await genAI.models.generateContent({
+      model: "gemini-1.5-flash",
       contents: {
         parts: [
           {
@@ -73,9 +97,9 @@ export const analyzeViolation = async (imageBuffer: string, pose: any) => {
     console.error("Gemini Cognition Failure:", error);
     // Silent fallback to heuristic if AI fails mid-request
     const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
-    return { 
-      suspicionLevel: isSevere ? 'High' : 'Medium', 
-      reasoning: 'Cognitive uplink unstable. Fallback assessment based on raw telemetry: Significant posture anomaly detected.' 
+    return {
+      suspicionLevel: isSevere ? 'High' : 'Medium',
+      reasoning: 'Cognitive uplink unstable. Fallback assessment based on raw telemetry: Significant posture anomaly detected.'
     };
   }
 };
