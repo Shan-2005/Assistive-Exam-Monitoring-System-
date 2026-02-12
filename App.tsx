@@ -5,11 +5,15 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MonitorState, Student, Violation } from './types.ts';
 import { calculatePose } from './utils/poseEstimation.ts';
-import { analyzeViolation } from './services/groqService.ts';
+import { describePoseBehavior } from './utils/poseDescription.ts';
+import { loadModel, predictFrame } from './services/tfjsService.ts';
+
 
 const YAW_THRESHOLD = 30;
 const PITCH_THRESHOLD = 45;
-const VIOLATION_DURATION = 3000;
+const VIOLATION_DURATION = 1500; // 1.5 seconds (was 3s) - faster detection!
+const VIOLATION_THROTTLE = 3000; // 3 seconds between alerts per student
+
 
 const getDistance = (p1: { x: number, y: number }, p2: { x: number, y: number }) => {
   return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
@@ -21,6 +25,8 @@ export default function App() {
   const [violations, setViolations] = useState<Violation[]>([]);
   const [cameraActive, setCameraActive] = useState(false);
   const [activeDetections, setActiveDetections] = useState<number>(0);
+  const [modelStatus, setModelStatus] = useState<string>('Booting...');
+  const [modelError, setModelError] = useState<string | null>(null);
   const [isLoadingModel, setIsLoadingModel] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
@@ -50,7 +56,7 @@ export default function App() {
       setIsLoadingModel(true);
       try {
         const filesetResolver = await FilesetResolver.forVisionTasks(
-          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+          "/wasm" // Local WASM files for 100% offline operation
         );
         landmarkerRef.current = await FaceLandmarker.createFromOptions(filesetResolver, {
           baseOptions: {
@@ -61,12 +67,27 @@ export default function App() {
           runningMode: "VIDEO",
           numFaces: 30
         });
+
+        // Load Local TFJS Model (100% Offline)
+        console.log("🔥 Loading local TFJS model (100% offline mode)...");
+        const { success, error } = await loadModel();
+        if (!success) {
+          console.error("Failed to load local exam monitoring model", error);
+          setModelStatus('Local_Model_Error');
+          setModelError(error || "Unknown Error");
+        } else {
+          setModelStatus('Local_Model_Active');
+          setModelError(null);
+          console.log("✅ Local TFJS model loaded successfully - 100% offline capability!");
+        }
       } catch (err) {
         console.error("SYS_CORE_INIT_ERROR:", err);
+        setModelStatus('Vision_Degraded');
       } finally {
         setIsLoadingModel(false);
       }
     }
+
     init();
   }, []);
 
@@ -123,32 +144,64 @@ export default function App() {
 
   const triggerViolation = useCallback(async (studentId: string, snapshot: string, pose: any) => {
     const now = Date.now();
-    if (now - (lastViolationTriggeredRef.current[studentId] || 0) < 8000) return;
+    // Throttle: Don't spam violations (3 seconds between alerts)
+    if (now - (lastViolationTriggeredRef.current[studentId] || 0) < VIOLATION_THROTTLE) return;
     lastViolationTriggeredRef.current[studentId] = now;
+
+    let analysis: { suspicionLevel: 'Low' | 'Medium' | 'High'; reasoning: string } = {
+      suspicionLevel: 'Low',
+      reasoning: 'Analyzing with local model...'
+    };
+
+    // Local TFJS Model Classification (100% Offline)
+    if (videoRef.current) {
+      const pred = await predictFrame(videoRef.current);
+      if (pred) {
+        const suspicion = pred.class === 'Normal' ? 'Low' : 'High';
+        analysis = {
+          suspicionLevel: suspicion,
+          reasoning: `Local Model: ${pred.class} detected (${(pred.probability * 100).toFixed(1)}% confidence)`
+        };
+        console.log(`🎯 Student ${studentId} - Local TFJS:`, pred);
+      } else {
+        // Model failed - Fallback to pose heuristics
+        const isSevere = Math.abs(pose.yaw) > 35 || Math.abs(pose.pitch) > 40;
+        analysis = {
+          suspicionLevel: isSevere ? 'High' : 'Medium',
+          reasoning: isSevere ? 'Severe head rotation (pose analysis)' : 'Suspicious behavior (pose analysis)'
+        };
+      }
+    }
 
     const newViolation: Violation = {
       id: Math.random().toString(36).substr(2, 6).toUpperCase(),
       studentId,
       timestamp: now,
       snapshot,
-      pose
+      pose,
+      geminiAnalysis: analysis
     };
 
     setViolations(prev => [newViolation, ...prev]);
-    const analysis = await analyzeViolation(snapshot, pose);
-    setViolations(prev => prev.map(v => v.id === newViolation.id ? { ...v, geminiAnalysis: analysis } : v));
   }, []);
 
   const handleCaptureAnchor = () => {
     if (!videoRef.current || !landmarkerRef.current || !canvasRef.current) return;
     const results = landmarkerRef.current.detectForVideo(videoRef.current, performance.now());
-    if (!results.faceLandmarks || results.faceLandmarks.length === 0) return;
+    if (!results.faceLandmarks || results.faceLandmarks.length === 0) {
+      alert(`No faces detected! Please ensure:\n• Good lighting\n• Face visible to camera\n• Camera positioned correctly`);
+      return;
+    }
 
     const canvas = canvasRef.current;
-    canvas.width = videoRef.current.videoWidth;
-    canvas.height = videoRef.current.videoHeight;
+    const video = videoRef.current;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    // Draw full frame once
+    ctx.drawImage(video, 0, 0);
 
     const newStudents: Student[] = [];
     const positions: Record<string, { x: number, y: number }> = {};
@@ -158,18 +211,66 @@ export default function App() {
       const nose = landmarks[1];
       positions[studentId] = { x: nose.x, y: nose.y };
 
-      // Draw frame to canvas to get snapshot
-      ctx.drawImage(videoRef.current!, 0, 0);
-      newStudents.push({
-        id: studentId,
-        name: `Observer ${studentId.padStart(2, '0')}`,
-        anchorSnapshot: canvas.toDataURL('image/jpeg', 0.8)
+      // Calculate face bounding box for cropping (Google Photos style)
+      let minX = 1, minY = 1, maxX = 0, maxY = 0;
+      landmarks.forEach(point => {
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
       });
+
+      // Add padding around face (20% on each side)
+      const width = maxX - minX;
+      const height = maxY - minY;
+      const padding = 0.3; // 30% padding
+
+      minX = Math.max(0, minX - width * padding);
+      minY = Math.max(0, minY - height * padding);
+      maxX = Math.min(1, maxX + width * padding);
+      maxY = Math.min(1, maxY + height * padding);
+
+      // Convert normalized coords to pixel coords
+      const cropX = minX * canvas.width;
+      const cropY = minY * canvas.height;
+      const cropWidth = (maxX - minX) * canvas.width;
+      const cropHeight = (maxY - minY) * canvas.height;
+
+      // Create a temporary canvas for cropped face
+      const cropCanvas = document.createElement('canvas');
+      const cropSize = 300; // Square crop for clean display
+      cropCanvas.width = cropSize;
+      cropCanvas.height = cropSize;
+      const cropCtx = cropCanvas.getContext('2d');
+
+      if (cropCtx) {
+        // Draw cropped face centered in square canvas
+        const scale = Math.min(cropSize / cropWidth, cropSize / cropHeight);
+        const scaledWidth = cropWidth * scale;
+        const scaledHeight = cropHeight * scale;
+        const offsetX = (cropSize - scaledWidth) / 2;
+        const offsetY = (cropSize - scaledHeight) / 2;
+
+        cropCtx.drawImage(
+          canvas,
+          cropX, cropY, cropWidth, cropHeight,
+          offsetX, offsetY, scaledWidth, scaledHeight
+        );
+
+        newStudents.push({
+          id: studentId,
+          name: `Student ${studentId.padStart(2, '0')}`,
+          anchorSnapshot: cropCanvas.toDataURL('image/jpeg', 0.85) // Cropped face only!
+        });
+      }
     });
 
     setStudents(newStudents);
     studentPositionsRef.current = positions;
     setMonitorState(MonitorState.MONITORING);
+
+    // Show success message with count
+    console.log(`✅ Registered ${newStudents.length} student${newStudents.length > 1 ? 's' : ''}`);
   };
 
   const processFrame = useCallback(() => {
@@ -189,7 +290,7 @@ export default function App() {
 
             // Euclidean tracking
             Object.entries(studentPositionsRef.current).forEach(([id, pos]) => {
-              const dist = getDistance(currentPos, pos);
+              const dist = getDistance(currentPos, pos as { x: number, y: number });
               if (dist < minDistance && dist < 0.2) { // Slightly wider tracking radius
                 minDistance = dist;
                 foundStudentId = id;
@@ -198,7 +299,17 @@ export default function App() {
 
             if (foundStudentId && monitorState === MonitorState.MONITORING) {
               studentPositionsRef.current[foundStudentId] = currentPos;
-              const isLookingAway = Math.abs(pose.yaw) > YAW_THRESHOLD || Math.abs(pose.pitch) > PITCH_THRESHOLD;
+
+              // Smart violation detection - only flag SUSPICIOUS behaviors
+              // ✅ ALLOWED: Looking straight (pitch -20° to +15°), Looking down to write (pitch -20° to -50°)
+              // ❌ FLAG: Looking left/right (yaw), Looking at lap (pitch < -50°), Looking up (pitch > 20°)
+
+              const isLookingSideways = Math.abs(pose.yaw) > YAW_THRESHOLD; // Left or right
+              const isLookingAtLap = pose.pitch < -50; // Way down at lap (phone territory)
+              const isLookingUp = pose.pitch > 20; // Looking up/away from exam
+
+              // Only flag if genuinely suspicious (ignore normal writing position)
+              const isLookingAway = isLookingSideways || isLookingAtLap || isLookingUp;
 
               if (isLookingAway) {
                 if (!violationStartTimeRef.current[foundStudentId]) {
@@ -210,6 +321,8 @@ export default function App() {
                       canvasRef.current.width = videoRef.current.videoWidth;
                       canvasRef.current.height = videoRef.current.videoHeight;
                       canvasRef.current.getContext('2d')?.drawImage(videoRef.current, 0, 0);
+
+                      // Trigger with current pose - analysis happens instantly now
                       triggerViolation(foundStudentId, canvasRef.current.toDataURL('image/jpeg', 0.7), pose);
                     }
                     violationStartTimeRef.current[foundStudentId] = 0;
@@ -249,6 +362,17 @@ export default function App() {
             <span>OS: Nothing_Pro_v2.5</span>
             <span className="text-white/20">|</span>
             <span className="font-dot text-white/60">Active_Nodes: {activeDetections}</span>
+            <span className="text-white/20">|</span>
+            {students.length > 0 && (
+              <>
+                <span className="flex items-center gap-2 font-dot text-green-400">
+                  <Users size={12} />
+                  {students.length} Student{students.length > 1 ? 's' : ''} Registered
+                </span>
+                <span className="text-white/20">|</span>
+              </>
+            )}
+            <span className={`font-dot ${modelStatus === 'Local_Model_Active' ? 'text-green-500' : 'text-red-500'}`}>{modelStatus}</span>
           </div>
         </div>
 
@@ -294,6 +418,12 @@ export default function App() {
                     * Isolated Environment: Heuristic AI Enabled
                   </p>
                 )}
+                {modelError && (
+                  <div className="mt-4 max-w-md p-4 bg-red-900/20 border border-red-500/50 rounded-lg backdrop-blur-sm">
+                    <p className="text-[#FF0000] font-mono text-[10px] mb-1">core_sys_failure :: dump_stack</p>
+                    <p className="text-white/80 font-mono text-xs break-all">{modelError}</p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="w-full h-full relative video-container">
@@ -304,9 +434,16 @@ export default function App() {
                 {/* HUD OVERLAY */}
                 <div className="absolute inset-0 p-8 flex flex-col justify-between pointer-events-none">
                   <div className="flex justify-between items-start">
-                    <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-3">
-                      <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
-                      Live_Capture_Stream // 720p_Pro
+                    <div className="flex flex-col gap-2">
+                      <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-3">
+                        <span className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
+                        Live_Capture_Stream // 720p_Pro
+                      </div>
+                      {modelError && (
+                        <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-red-900/40 border-red-500/50 flex items-center gap-2 animate-pulse text-white">
+                          <span className="text-[#FF0000] font-bold">ERR:</span> {modelError}
+                        </div>
+                      )}
                     </div>
                     <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-2">
                       {!isOnline && <WifiOff size={12} className="text-[#FF0000]" />}
@@ -427,9 +564,13 @@ export default function App() {
                           <span className="font-name text-xl text-white tracking-tighter leading-none uppercase">Subj_{v.studentId.padStart(2, '0')}</span>
                           <span className="text-[9px] font-mono text-white/30">{new Date(v.timestamp).toLocaleTimeString([], { hour12: false })}</span>
                         </div>
-                        <div className="flex flex-col gap-1 text-[9px] font-mono text-white/50 uppercase tracking-[0.2em]">
-                          <div className="flex justify-between"><span>Yaw (H):</span> <span className="text-white font-dot">{v.pose.yaw.toFixed(0)}°</span></div>
-                          <div className="flex justify-between"><span>Pitch (V):</span> <span className="text-white font-dot">{v.pose.pitch.toFixed(0)}°</span></div>
+                        <div className="flex flex-col gap-2">
+                          <div className="text-[11px] text-white/80 font-sans normal-case tracking-normal leading-relaxed">
+                            📍 {describePoseBehavior(v.pose.yaw, v.pose.pitch).fullDescription}
+                          </div>
+                          <div className="text-[8px] font-mono text-white/30 uppercase tracking-wider">
+                            Yaw: {v.pose.yaw.toFixed(0)}° | Pitch: {v.pose.pitch.toFixed(0)}°
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -437,8 +578,7 @@ export default function App() {
                     <div className="bg-white/5 rounded-[20px] p-4 border border-white/10 shadow-inner">
                       {!v.geminiAnalysis ? (
                         <div className="text-[9px] uppercase tracking-widest text-white/30 flex items-center gap-3">
-                          <Loader2 className="w-4 h-4 animate-spin text-[#FF0000]" />
-                          <span className="font-dot">Cognitive_Processing...</span>
+                          <span className="font-dot">Detecting...</span>
                         </div>
                       ) : (
                         <div className="space-y-3">
