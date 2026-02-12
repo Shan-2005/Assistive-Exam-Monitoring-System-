@@ -352,7 +352,7 @@ export default function App() {
       {/* HEADER */}
       <header className="flex items-end justify-between shrink-0">
         <div>
-          <h1 className="font-dot text-5xl tracking-tighter mb-2 text-white">Monitoring_LIVE</h1>
+          <h1 className="font-dot text-5xl tracking-tighter mb-2 text-white">AEMS_ASSISTIVE_CORE</h1>
           <div className="flex items-center gap-4 font-mono text-[10px] uppercase tracking-[0.2em] text-white/40">
             <span className="flex items-center gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-[#FF0000] animate-pulse" />
@@ -447,7 +447,7 @@ export default function App() {
                     </div>
                     <div className="nothing-card px-4 py-2 text-[10px] font-dot bg-black/60 border-white/10 flex items-center gap-2">
                       {!isOnline && <WifiOff size={12} className="text-[#FF0000]" />}
-                      {isOnline ? 'Vision_v4.8_Cognitive' : 'Local_Heuristics_Active'}
+                      {isOnline ? 'Edge_Neural_Net_v5.0' : 'Local_Heuristics_Active'}
                     </div>
                   </div>
 
@@ -618,7 +618,7 @@ export default function App() {
           </span>
         </div>
         <div className="flex gap-12 items-center">
-          <span className="text-[#FF0000] font-dot tracking-widest animate-pulse text-[12px]">Cognitive_Monitor_Active</span>
+          <span className="text-[#FF0000] font-dot tracking-widest animate-pulse text-[12px]">Assistive_AI_Module_Active</span>
           <span className="text-white/10 font-mono tracking-tighter">Nothing Technology Limited // 2025</span>
         </div>
       </footer>
